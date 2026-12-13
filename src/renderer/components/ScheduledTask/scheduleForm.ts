@@ -71,6 +71,7 @@ function isValidCronExpression(value: string): boolean {
   }
 }
 
+/** Reads a cron trigger's first rule; the form edits one rule per task. */
 export function triggerToFormState(trigger: Trigger): Omit<ScheduleFormState, 'timeoutMinutes'> {
   if (trigger.kind === 'interval') {
     return {
@@ -89,9 +90,10 @@ export function triggerToFormState(trigger: Trigger): Omit<ScheduleFormState, 't
     }
   }
 
-  const parts = trigger.expr.trim().split(/\s+/)
+  const [expr] = trigger.exprs
+  const parts = expr.trim().split(/\s+/)
   if (parts.length !== 5) {
-    return { kind: 'cron', value: trigger.expr, weekday: '1' }
+    return { kind: 'cron', value: expr, weekday: '1' }
   }
 
   const [minutePart, hourPart, dayOfMonth, month, dayOfWeek] = parts
@@ -108,7 +110,7 @@ export function triggerToFormState(trigger: Trigger): Omit<ScheduleFormState, 't
     hourParts.every((part) => /^\d{1,2}$/.test(part) && Number(part) <= 23)
 
   if (!hasValidTime || dayOfMonth !== '*' || month !== '*') {
-    return { kind: 'cron', value: trigger.expr, weekday: '1' }
+    return { kind: 'cron', value: expr, weekday: '1' }
   }
 
   // Canonical form: sorted, deduped (matches parseTimes/formatTimes so the UI
@@ -120,11 +122,11 @@ export function triggerToFormState(trigger: Trigger): Omit<ScheduleFormState, 't
   if (dayOfWeek === '*') return { kind: 'daily', value, weekday: '1' }
   if (dayOfWeek === '1-5') return { kind: 'weekdays', value, weekday: '1' }
   if (/^[0-6]$/.test(dayOfWeek)) return { kind: 'weekly', value, weekday: dayOfWeek }
-  return { kind: 'cron', value: trigger.expr, weekday: '1' }
+  return { kind: 'cron', value: expr, weekday: '1' }
 }
 
 export function formStateToTrigger(schedule: ScheduleFormState): Trigger | null {
-  if (schedule.kind === 'hourly') return { kind: 'cron', expr: '0 * * * *' }
+  if (schedule.kind === 'hourly') return { kind: 'cron', exprs: ['0 * * * *'] }
 
   if (schedule.kind === 'interval') {
     const minutes = Number(schedule.value.trim())
@@ -140,17 +142,17 @@ export function formStateToTrigger(schedule: ScheduleFormState): Trigger | null 
 
   if (schedule.kind === 'cron') {
     const expr = schedule.value.trim()
-    return isValidCronExpression(expr) ? { kind: 'cron', expr } : null
+    return isValidCronExpression(expr) ? { kind: 'cron', exprs: [expr] } : null
   }
 
   const times = parseTimes(schedule.value)
   if (!times || times.hours.length === 0) return null
   const prefix = `${Number(times.minute)} ${times.hours.map(Number).join(',')} * *`
 
-  if (schedule.kind === 'daily') return { kind: 'cron', expr: `${prefix} *` }
-  if (schedule.kind === 'weekdays') return { kind: 'cron', expr: `${prefix} 1-5` }
+  if (schedule.kind === 'daily') return { kind: 'cron', exprs: [`${prefix} *`] }
+  if (schedule.kind === 'weekdays') return { kind: 'cron', exprs: [`${prefix} 1-5`] }
   if (!/^[0-6]$/.test(schedule.weekday)) return null
-  return { kind: 'cron', expr: `${prefix} ${schedule.weekday}` }
+  return { kind: 'cron', exprs: [`${prefix} ${schedule.weekday}`] }
 }
 
 export function scheduleForKind(kind: ScheduleKind, current: ScheduleFormState): ScheduleFormState {
@@ -190,18 +192,14 @@ export function stringArraysEqual(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index])
 }
 
-export function triggersEqual(a: Trigger, b: Trigger): boolean {
-  if (a.kind === 'cron' && b.kind === 'cron') {
-    return a.expr === b.expr && a.timezone === b.timezone && a.limit === b.limit
-  }
-  if (a.kind === 'interval' && b.kind === 'interval') return a.ms === b.ms && a.anchor === b.anchor
-  if (a.kind === 'once' && b.kind === 'once') return a.at === b.at
-  return false
-}
-
+/**
+ * Applies an edited schedule to the saved trigger. A cron edit replaces only the
+ * first rule, which is the one the form shows, and keeps the others.
+ */
 export function preserveCompatibleTriggerMetadata(previous: Trigger, next: Trigger): Trigger {
   if (previous.kind === 'cron' && next.kind === 'cron') {
-    return { ...previous, expr: next.expr }
+    const [first] = next.exprs
+    return { ...previous, exprs: [first, ...previous.exprs.slice(1).filter((expr) => expr !== first)] }
   }
   if (previous.kind === 'interval' && next.kind === 'interval') {
     return { ...previous, ms: next.ms }

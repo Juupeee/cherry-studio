@@ -56,7 +56,7 @@ function handlerWithoutMissed(): JobHandler {
 describe('computeCatchUpAction — cron trigger', () => {
   it('returns not-overdue when nextRun is null', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '*/5 * * * *' },
+      trigger: { kind: 'cron', exprs: ['*/5 * * * *'] },
       catchUpPolicy: { kind: 'after-startup', minutes: 5 }
     })
     const result = computeCatchUpAction(schedule, handlerWithMissed(), NOW)
@@ -66,7 +66,7 @@ describe('computeCatchUpAction — cron trigger', () => {
 
   it('returns not-overdue when nextRun is in the future', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '*/5 * * * *' },
+      trigger: { kind: 'cron', exprs: ['*/5 * * * *'] },
       catchUpPolicy: { kind: 'after-startup', minutes: 5 },
       nextRun: new Date(NOW + 60_000).toISOString()
     })
@@ -77,7 +77,7 @@ describe('computeCatchUpAction — cron trigger', () => {
 
   it('overdue + skip-missed emits missEvent but does NOT enqueue', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '*/5 * * * *' },
+      trigger: { kind: 'cron', exprs: ['*/5 * * * *'] },
       catchUpPolicy: { kind: 'skip-missed' },
       nextRun: new Date(NOW - 60_000).toISOString(),
       lastRun: new Date(NOW - 360_000).toISOString()
@@ -90,7 +90,7 @@ describe('computeCatchUpAction — cron trigger', () => {
 
   it('overdue + after-startup enqueues with the configured delay', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '*/5 * * * *' },
+      trigger: { kind: 'cron', exprs: ['*/5 * * * *'] },
       catchUpPolicy: { kind: 'after-startup', minutes: 3 },
       nextRun: new Date(NOW - 1000).toISOString()
     })
@@ -102,7 +102,7 @@ describe('computeCatchUpAction — cron trigger', () => {
 
   it('handler without onMissed yields no missEvent even when overdue', () => {
     const schedule = makeSchedule({
-      trigger: { kind: 'cron', expr: '*/5 * * * *' },
+      trigger: { kind: 'cron', exprs: ['*/5 * * * *'] },
       catchUpPolicy: { kind: 'after-startup', minutes: 1 },
       nextRun: new Date(NOW - 1000).toISOString()
     })

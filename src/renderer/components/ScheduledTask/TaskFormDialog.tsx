@@ -53,6 +53,7 @@ import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { cn } from '@renderer/utils/style'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { triggersEqual } from '@shared/data/api/schemas/jobs'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
 
@@ -70,8 +71,7 @@ import {
   type ScheduleKind,
   stringArraysEqual,
   type TaskDraftSnapshot,
-  taskToDraftSnapshot,
-  triggersEqual
+  taskToDraftSnapshot
 } from './scheduleForm'
 
 const SCHEDULE_HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'))
