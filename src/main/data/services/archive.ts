@@ -2,7 +2,7 @@ import { eq, inArray, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
-import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionTable, visibleConversationFilter } from '@data/db/schemas/agentSession'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { paintingTable } from '@data/db/schemas/painting'
@@ -34,7 +34,7 @@ export function listArchives(query: {
       FROM ${agentTable} WHERE deleted_at IS NOT NULL
       UNION ALL
       SELECT 'sessions:' || id, id, 'sessions', name, deleted_at
-      FROM ${agentSessionTable} WHERE deleted_at IS NOT NULL AND type = 'conversation'
+      FROM ${agentSessionTable} WHERE deleted_at IS NOT NULL AND ${visibleConversationFilter}
       UNION ALL
       SELECT 'paintings:' || id, id, 'paintings', prompt, deleted_at
       FROM ${paintingTable} WHERE deleted_at IS NOT NULL

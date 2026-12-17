@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { type AnySQLiteColumn, check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
@@ -70,3 +70,6 @@ export type AgentSessionRow = typeof agentSessionTable.$inferSelect
 export type InsertAgentSessionRow = typeof agentSessionTable.$inferInsert
 export type AgentSessionType = AgentSessionRow['type']
 export type AgentSessionPurpose = AgentSessionRow['purpose']
+
+export const ordinarySessionPurposeFilter = eq(agentSessionTable.purpose, 'ordinary')
+export const visibleConversationFilter = and(eq(agentSessionTable.type, 'conversation'), ordinarySessionPurposeFilter)!

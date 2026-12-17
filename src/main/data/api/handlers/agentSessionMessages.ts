@@ -44,7 +44,6 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
   },
   '/agent-sessions/:sessionId/messages': {
     GET: async ({ params, query }) => {
-      // Message routes scope like session reads: background sessions are not addressable here.
       agentSessionService.getConversationById(params.sessionId)
       const parsed = AgentSessionMessagesListQuerySchema.safeParse(query ?? {})
       if (!parsed.success) throw toDataApiError(parsed.error)
