@@ -164,6 +164,16 @@ task (`taskId`); owned child archives also use this classification and an
 `ownerSessionId` pointing to the root product session. The type is internal
 to Main and is not a renderer-controlled visibility flag.
 
+Main also records why it created a session in `agent_session.purpose`. Existing sessions
+default to `ordinary`. A `coordinator` or `worker` can use the same conversation type as an
+ordinary session. Purpose alone grants no access.
+
+The global Personal Assistant binding identifies one Agent and one main session. Main
+creates both in the same transaction as the binding. On later opens it checks the bound
+identities and their relationship. A missing, archived or mismatched target leaves the
+binding in place and returns a conflict. Opening the assistant never selects a replacement
+by role or recency.
+
 ## Scheduled task runs
 
 `taskRunSession.ts` opens each run's session. A new-session task starts from empty

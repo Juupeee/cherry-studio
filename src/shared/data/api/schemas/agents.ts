@@ -87,9 +87,7 @@ export const AgentConfigurationSchema = z
     heartbeat_enabled: z.boolean().optional(),
     heartbeat_interval: z.number().optional(),
     heartbeat_timeout_minutes: z.number().int().positive().max(MAX_HEARTBEAT_TIMEOUT_MINUTES).optional(),
-    builtin_role: z
-      .enum([BUILTIN_AGENT_ROLE.ASSISTANT, BUILTIN_AGENT_ROLE.SUPPORT, BUILTIN_AGENT_ROLE.DOCTOR])
-      .optional(),
+    builtin_role: z.enum(BUILTIN_AGENT_ROLE).optional(),
     language: AgentLanguageSchema.nullable().optional(),
     claude_code_native_prompt_enabled: z.boolean().optional(),
     /** Whether non-forked Pi Durable subagents start clean (default) or inherit the parent prompt and desktop context. */
