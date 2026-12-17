@@ -164,6 +164,7 @@ import {
   writeAgentSessionMessagePartsTx
 } from './agentSessionMessageTree'
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
+import { assertNoOpenAssignmentSessionsTx, changesOpenAssignmentHistoryTx } from './assistantAssignmentAnchors'
 import { authorizedMaterialWorkTx, coordinatorResultFilePartsTx } from './assistantMaterials'
 import { assistantPublicationService as publications } from './AssistantPublicationService'
 import { coordinatedDeliverySql, coordinatedMessageSql } from './coordinatedMessageVisibility'
@@ -1796,6 +1797,15 @@ export class AgentSessionMessageService {
     if (!user || user.role !== 'user' || user.delivery || source.session.type !== 'conversation')
       throw new AgentSessionEditError('invalid_target')
     if (
+      changesOpenAssignmentHistoryTx(
+        tx,
+        sessionId,
+        [messageId, ...resolution.plan.parentChanges.map((change) => change.messageId)],
+        true
+      )
+    )
+      throw new AgentSessionEditError('busy')
+    if (
       tx
         .select({ id: sessionMessagesTable.id })
         .from(sessionMessagesTable)
@@ -3044,6 +3054,8 @@ export class AgentSessionMessageService {
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'an in-flight Session delivery')
       if (existing.inputContextId || existing.data.stagedFollowup || existing.role === 'root')
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
+      if (changesOpenAssignmentHistoryTx(tx, sessionId, [messageId]))
+        throw DataApiErrorFactory.resourceLocked('Message', messageId, 'an open project assignment')
 
       const updatedAt = Date.now()
       // PATCH callers send partial data (usually just parts); shallow-merge so
@@ -3125,6 +3137,8 @@ export class AgentSessionMessageService {
     if (existing?.inputContextId || ownsPendingReply) {
       throw DataApiErrorFactory.resourceLocked('Message', messageId, 'native input binding')
     }
+    if (existing && changesOpenAssignmentHistoryTx(tx, sessionId, [messageId], true))
+      throw DataApiErrorFactory.resourceLocked('Message', messageId, 'an open project assignment')
     this.invalidateForkPrefixTx(tx, sessionId, messageId)
     if (existing) {
       agentSessionContextService.removeRootMessagesTx(tx, sessionId, [messageId])
@@ -4917,6 +4931,7 @@ export class AgentSessionMessageService {
   prepareSessionDeletionTx(tx: DbOrTx, sessionIds: readonly string[]): AgentSessionMessageEntity[] {
     const deleting = [...new Set(sessionIds)]
     if (deleting.length === 0) return []
+    assertNoOpenAssignmentSessionsTx(tx, deleting)
     const requests = chunk(deleting, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
       tx
         .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
@@ -4997,6 +5012,7 @@ export class AgentSessionMessageService {
   prepareRetainedSessionAgentDeletionTx(tx: DbOrTx, sessionIds: readonly string[]): AgentSessionMessageEntity[] {
     const affected = new Set(sessionIds)
     if (affected.size === 0) return []
+    assertNoOpenAssignmentSessionsTx(tx, sessionIds)
     const requests = tx
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)

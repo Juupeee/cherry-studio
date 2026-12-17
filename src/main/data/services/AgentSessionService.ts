@@ -88,6 +88,7 @@ import { createNameComparator } from '@shared/utils/nameOrdering'
 
 import { ensureAgentSessionRootTx } from './agentSessionMessageTree'
 import { evictAgentWorkbenchTabGroups } from './agentWorkbenchTabGroupsStore'
+import { assertNoOpenAssignmentSessionsTx } from './assistantAssignmentAnchors'
 import { hasRunningCoordinatedDeliveryTx } from './coordinatedMessageVisibility'
 import {
   deleteImportedHistoryTx,
@@ -853,6 +854,10 @@ export class AgentSessionService {
       .from(sessionsTable)
       .where(eq(sessionsTable.agentId, agentId))
       .all()
+    assertNoOpenAssignmentSessionsTx(
+      tx,
+      sessions.map(({ id }) => id)
+    )
     const taskScheduleIds = sessions.flatMap((session) => (session.taskScheduleId ? [session.taskScheduleId] : []))
 
     if (options.deleteSessions) {
@@ -1457,6 +1462,7 @@ export class AgentSessionService {
     const previousAgentId = current.agentId
     const reassigned = patch.agentId !== undefined && patch.agentId !== previousAgentId
     if (reassigned) {
+      assertNoOpenAssignmentSessionsTx(tx, [id])
       const owners = tx
         .select({ id: agentsTable.id, type: agentsTable.type })
         .from(agentsTable)
@@ -2020,6 +2026,7 @@ export class AgentSessionService {
     const descendantIds = this.collectDescendantSessionIdsTx(tx, purgedIds)
     const allPurgedIds = Array.from(new Set([...purgedIds, ...descendantIds]))
     this.assertUnmanagedSessionsTx(tx, allPurgedIds)
+    assertNoOpenAssignmentSessionsTx(tx, allPurgedIds)
     for (const idChunk of chunk(purgedIds, SQLITE_INARRAY_CHUNK)) {
       tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
     }
@@ -2441,6 +2448,7 @@ export class AgentSessionService {
     const descendantIds = this.collectDescendantSessionIdsTx(tx, existingRootIds)
     const allDeletedIds = Array.from(new Set([...existingRootIds, ...descendantIds]))
     this.assertUnmanagedSessionsTx(tx, allDeletedIds)
+    assertNoOpenAssignmentSessionsTx(tx, allDeletedIds)
 
     for (const idChunk of chunk(existingRootIds, SQLITE_INARRAY_CHUNK)) {
       tx.delete(sessionsTable).where(inArray(sessionsTable.id, idChunk)).run()
