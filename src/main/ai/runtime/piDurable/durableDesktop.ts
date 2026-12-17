@@ -29,7 +29,7 @@ import {
   type CoordinatorWorkApproval
 } from './durableCoordinatorTools'
 import { createDurableMcp } from './durableMcp'
-import { buildDurablePrompt, isGlobalCoordinatorSession } from './durablePrompt'
+import { buildDurablePrompt, isCoordinatorSession } from './durablePrompt'
 import type { DurableToolPolicy } from './durableRootToolAuthority'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
@@ -66,9 +66,7 @@ export async function prepareDurableDesktop(
   )
   const { session, agent } = snapshot
   const getCoordinatorRootThreadId =
-    root?.getNativeRootThreadId && isGlobalCoordinatorSession(agent, session.id)
-      ? root.getNativeRootThreadId
-      : undefined
+    root?.getNativeRootThreadId && isCoordinatorSession(agent, session.id) ? root.getNativeRootThreadId : undefined
   const cwd = getSessionWorkingDirectory(session)
   await prepareAgentSessionWorkspaceDirectory(session)
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'

@@ -43,7 +43,7 @@ interface DurablePromptOptions {
   instructionsSlot?: string
 }
 
-export function isGlobalCoordinatorSession(
+export function isCoordinatorSession(
   agent: Pick<AgentEntity, 'id' | 'type' | 'configuration'>,
   sessionId: string
 ): boolean {
@@ -53,7 +53,7 @@ export function isGlobalCoordinatorSession(
     personalAssistantService.getPurpose(sessionId) !== 'coordinator'
   )
     return false
-  const binding = personalAssistantService.getGlobalBinding()
+  const binding = personalAssistantService.getCoordinatorBinding(sessionId)
   return binding?.agentId === agent.id && binding.mainSessionId === sessionId
 }
 

@@ -439,6 +439,7 @@ export class AgentWorkspaceService {
 
   reorder(id: string, anchor: OrderRequest): void {
     application.get('DbService').withWriteTx((tx) => this.reorderTx(tx, id, anchor))
+    notifyDataApiDataChange([{ endpoint: '/pa/scopes', kind: 'order', dimension: 'orderKey' }])
   }
 
   reorderTx(tx: DbOrTx, id: string, anchor: OrderRequest): void {
@@ -450,6 +451,7 @@ export class AgentWorkspaceService {
   reorderBatch(moves: Array<{ id: string; anchor: OrderRequest }>): void {
     if (moves.length === 0) return
     application.get('DbService').withWriteTx((tx) => this.reorderBatchTx(tx, moves))
+    notifyDataApiDataChange([{ endpoint: '/pa/scopes', kind: 'order', dimension: 'orderKey' }])
   }
 
   reorderBatchTx(tx: DbOrTx, moves: Array<{ id: string; anchor: OrderRequest }>): void {
