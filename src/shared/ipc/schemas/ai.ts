@@ -59,6 +59,7 @@ import {
   AgentWorkspaceNameSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
+import { CreateManagedProjectSchema, type ProjectScope } from '@shared/data/api/schemas/personalAssistant'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import {
   ContentHashSchema,
@@ -523,6 +524,10 @@ export const aiRequestSchemas = {
 
   // ── Streaming chat (AiStreamManager) ──
   // Requests are R→M; the produced chunk/done/error events ride the AiEventSchemas block below.
+  'ai.personal_assistant.projects.create': defineRoute({
+    input: CreateManagedProjectSchema,
+    output: z.custom<ProjectScope>()
+  }),
   'ai.personal_assistant.submit': defineRoute({
     input: personalAssistantSubmitInputSchema,
     output: z.discriminatedUnion('mode', [

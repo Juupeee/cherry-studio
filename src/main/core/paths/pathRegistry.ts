@@ -302,6 +302,7 @@ export function buildPathRegistry() {
     'feature.agents.data': path.join(appUserDataData, 'Agents'), // per-agent identity + memory data
     'feature.agents.forks': path.join(appUserDataData, 'Agents', '.forks'), // owned fork snapshots; retained for Pi lineage
     'feature.agents.system_workspaces': path.join(appUserDataData, 'Agents', 'system'), // app-owned session workspaces
+    'feature.personal_assistant.project_workspaces': path.join(appUserDataData, 'PersonalAssistant', 'Projects'),
     'feature.agents.builtin': path.join(appRootResources, 'builtin-agents'), // bundled agent templates (read-only)
     'feature.agents.assistant.manifest.file': path.join(
       appRootResources,
@@ -602,6 +603,7 @@ const NO_ENSURE = [
   // AgentSessionService stores this path through DataApi. The runtime creates
   // the concrete session directory later, keeping database writes filesystem-free.
   'feature.agents.system_workspaces',
+  'feature.personal_assistant.project_workspaces',
   // Claude Code owns materialization of its transcript store.
   'feature.agents.claude.projects',
   // Plugin path roots; each plugin materializes its own `<pluginId>` subdirectory on demand.

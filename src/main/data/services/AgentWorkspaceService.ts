@@ -9,6 +9,7 @@ import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable as sessionsTable, ordinarySessionPurposeFilter } from '@data/db/schemas/agentSession'
 import { type AgentWorkspaceRow, agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
+import { assistantProjectTable } from '@data/db/schemas/personalAssistant'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
@@ -29,6 +30,8 @@ import {
   AgentWorkspaceTypeSchema,
   type UpdateAgentWorkspaceDto
 } from '@shared/data/api/schemas/agentWorkspaces'
+
+import { bumpProjectRevisionForWorkspaceRenameTx } from './assistantProjects'
 
 type AgentWorkspaceLookupOptions = { includeSystem?: boolean }
 export type FindOrCreateAgentWorkspaceResult = { workspace: AgentWorkspaceEntity; created: boolean }
@@ -63,6 +66,40 @@ function normalizeWorkspaceName(rawName: string): string {
 }
 
 export class AgentWorkspaceService {
+  private readonly deletingWorkspaceIds = new Set<string>()
+
+  assertWorkspaceCanEnableProject(id: string): void {
+    if (this.deletingWorkspaceIds.has(id)) {
+      throw DataApiErrorFactory.resourceLocked('Workspace', id, 'workspace deletion')
+    }
+  }
+
+  async withWorkspaceDeletion<T>(id: string, run: () => Promise<T>): Promise<T> {
+    const db = application.get('DbService').getDb()
+    this.getRowByIdTx(db, id)
+    this.assertWorkspaceNotProjectTx(db, id)
+    this.assertWorkspaceCanEnableProject(id)
+    this.deletingWorkspaceIds.add(id)
+    try {
+      return await run()
+    } finally {
+      this.deletingWorkspaceIds.delete(id)
+    }
+  }
+
+  assertWorkspaceNotProjectTx(tx: DbOrTx, id: string): void {
+    if (this.hasAssistantProjectTx(tx, id)) {
+      throw DataApiErrorFactory.resourceLocked('Workspace', id, 'a Personal Assistant project')
+    }
+  }
+
+  private hasAssistantProjectTx(tx: DbOrTx, id: string): boolean {
+    return !!tx
+      .select({ id: assistantProjectTable.workspaceId })
+      .from(assistantProjectTable)
+      .where(eq(assistantProjectTable.workspaceId, id))
+      .get()
+  }
   relocateSystemWorkspaceTx(tx: DbOrTx, id: string, oldPath: string, newPath: string): void {
     const result = tx
       .update(agentWorkspaceTable)
@@ -248,6 +285,15 @@ export class AgentWorkspaceService {
     return rowToAgentWorkspace(result.row)
   }
 
+  createManagedProjectWorkspaceTx(tx: DbOrTx, rawPath: string, options: { name: string }): AgentWorkspaceEntity {
+    const workspacePath = this.normalizeWorkspacePath(rawPath)
+    const result = this.findOrCreateRowByNormalizedPathTx(tx, workspacePath, options)
+    if (!result.created) {
+      throw DataApiErrorFactory.conflict(`Workspace path '${workspacePath}' already exists`, 'Workspace')
+    }
+    return rowToAgentWorkspace(result.row)
+  }
+
   private findOrCreateRowByNormalizedPathTx(
     tx: DbOrTx,
     workspacePath: string,
@@ -310,25 +356,35 @@ export class AgentWorkspaceService {
   }
 
   update(id: string, dto: UpdateAgentWorkspaceDto): AgentWorkspaceEntity {
-    const row = withSqliteErrors(
+    const { workspace, projectChanged } = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
-          this.getRowByIdTx(tx, id)
-          const [updated] = tx
-            .update(agentWorkspaceTable)
-            .set({ name: normalizeWorkspaceName(dto.name) })
-            .where(and(eq(agentWorkspaceTable.id, id), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER)))
-            .returning()
-            .all()
-          return updated
+          const { workspace, renamed } = this.renameTx(tx, id, dto.name)
+          const projectChanged = renamed && bumpProjectRevisionForWorkspaceRenameTx(tx, id)
+          return { workspace, projectChanged }
         }),
       defaultHandlersFor('Workspace', id)
     )
+    if (projectChanged) {
+      notifyDataApiDataChange([{ endpoint: '/pa/scopes', kind: 'projection', entityIds: [id] }])
+    }
+    return workspace
+  }
+
+  renameTx(tx: DbOrTx, id: string, name: string): { workspace: AgentWorkspaceEntity; renamed: boolean } {
+    const previous = this.getRowByIdTx(tx, id)
+    const row = tx
+      .update(agentWorkspaceTable)
+      .set({ name: normalizeWorkspaceName(name) })
+      .where(and(eq(agentWorkspaceTable.id, id), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER)))
+      .returning()
+      .get()
     if (!row) throw DataApiErrorFactory.notFound('Workspace', id)
-    return rowToAgentWorkspace(row)
+    return { workspace: rowToAgentWorkspace(row), renamed: previous.name !== row.name }
   }
 
   deleteByIdTx(tx: DbOrTx, id: string): void {
+    this.assertWorkspaceNotProjectTx(tx, id)
     const [row] = tx
       .delete(agentWorkspaceTable)
       .where(eq(agentWorkspaceTable.id, id))
@@ -341,7 +397,7 @@ export class AgentWorkspaceService {
 
   /**
    * Delete a workspace row only while nothing references it: sessions (whose
-   * FK cascades on delete), channels, and task schedules all keep the row
+   * FK cascades on delete), projects, channels, and task schedules all keep the row
    * alive. A referenced — or already missing — row is left in place.
    *
    * Used by cleanup paths (e.g. agent deletion dropping an auto-provisioned
@@ -353,6 +409,7 @@ export class AgentWorkspaceService {
    * @returns Whether the row was deleted.
    */
   deleteIfUnreferencedTx(tx: DbOrTx, id: string, expectedPath?: string): boolean {
+    if (this.deletingWorkspaceIds.has(id) || this.hasAssistantProjectTx(tx, id)) return false
     const [row] = tx
       .select({ id: agentWorkspaceTable.id })
       .from(agentWorkspaceTable)
