@@ -14,7 +14,7 @@ import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { AGENT_INSTRUCTIONS_SLOT } from '@shared/ai/agentPromptSections'
 import { normalizePiDisabledToolId } from '@shared/ai/piBuiltinTools'
-import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import { getSessionWorkingDirectory, type AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type {
   AgentPromptBlockPreview,
   AgentPromptInstructionsDraft,
@@ -23,7 +23,7 @@ import type {
 } from '@shared/ipc/schemas/agent'
 
 import { buildClaudeAgentPrompt } from './claudeCode'
-import { buildDurablePrompt } from './piDurable/durablePrompt'
+import { buildDurablePrompt, isGlobalCoordinatorSession } from './piDurable/durablePrompt'
 import { loadPiSdk } from './piDurable/piSdk'
 
 /** A new Agent has no ID yet; its data directory is shown with this placeholder. */
@@ -55,8 +55,11 @@ export function resolveAgentPromptInstructions({
   return replacePromptVariables(instructions, modelName)
 }
 
-async function resolvePreviewWorkspace(agentId: string | undefined, sessionId: string | undefined): Promise<string> {
-  if (sessionId) return getSessionWorkingDirectory(getPreviewSession(agentId, sessionId))
+async function resolvePreviewWorkspace(
+  agentId: string | undefined,
+  session: AgentSessionEntity | undefined
+): Promise<string> {
+  if (session) return getSessionWorkingDirectory(session)
 
   const latestSession = agentId ? agentSessionService.getLatestActive({ agentId }) : null
   const latest = latestSession ? getSessionWorkingDirectory(latestSession) : undefined
@@ -85,7 +88,8 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
       prompt_overrides: undefined
     }
   }
-  const cwd = await resolvePreviewWorkspace(stored?.id, draft.sessionId)
+  const session = draft.sessionId ? getPreviewSession(stored?.id, draft.sessionId) : undefined
+  const cwd = await resolvePreviewWorkspace(stored?.id, session)
   const agentDataPath = agentDataDirectoryPath(application.getPath('feature.agents.data'), stored?.id ?? NEW_AGENT_ID)
   const builtinRole = stored?.configuration?.builtin_role
   const builtinInstructions = builtinRole ? loadBuiltinAgentDefinition(builtinRole)?.instructions : undefined
@@ -137,6 +141,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
   )
   const prompt = await buildDurablePrompt(pi, {
     ...piOptions,
+    coordinatorRoot: !!stored && !!session && isGlobalCoordinatorSession(stored, session.id),
     cwd,
     skillPaths: [
       ...enabledSkills.map((skill) => skillService.getInstalledSkillDirectory(skill)),

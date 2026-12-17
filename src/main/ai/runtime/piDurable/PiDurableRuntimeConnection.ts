@@ -9,6 +9,7 @@ import {
   isPartBatch,
   runtimeId,
   type Activity,
+  type InputDraft,
   type InputState,
   type Observation,
   type Subagent
@@ -16,6 +17,7 @@ import {
 import type {
   DurableFollowup,
   DurableObservation,
+  PiDurableInputDraft,
   PiDurableRuntime,
   PiDurableThreadHandle
 } from '@cherrystudio/agent-runtime-pi-durable'
@@ -31,6 +33,7 @@ import {
   lookupNativeInput,
   applyNativeSubmissionResult
 } from '@main/ai/agentSession/nativeSubmission'
+import { readCoordinatorFacts } from '@main/ai/agentSession/paAccess'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadProjection } from '@main/ai/agentSession/ThreadProjection'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
@@ -585,7 +588,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
           }
         const inputs = kind === 'steer' ? this.steers : this.queued
         inputs.add(inputId)
-        const draft = { inputId, text: wrapSteerReminder(text) }
+        const draft = this.withInputReference({ inputId, text: wrapSteerReminder(text) })
         const staged = kind === 'follow-up' && messages.isStagedFollowup(this.input.sessionId, inputId)
         if (staged) this.stagedFollowups.add(inputId)
         const submission = staged ? handle.durable.submitStagedFollowup(draft) : native(draft)
@@ -754,6 +757,17 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
+  private withInputReference(draft: InputDraft): PiDurableInputDraft {
+    if (
+      !this.desktop?.coordinatorRoot ||
+      !this.context?.nativeThreadId ||
+      this.context.nativeThreadId !== this.handle?.thread.id ||
+      !readCoordinatorFacts(this.input.sessionId, draft.inputId).length
+    )
+      return draft
+    return { ...draft, includeInputReference: true }
+  }
+
   private async submit(input: AgentRuntimeCommand, text: string) {
     const submitted = (async () => {
       const handle = this.handle
@@ -767,7 +781,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         text,
         parts: input.message.data.parts
       })
-      return send(draft)
+      return send(this.withInputReference(draft))
     })()
     this.admission = submitted.catch(() => undefined)
     const result = await submitted
