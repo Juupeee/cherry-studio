@@ -166,7 +166,7 @@ import {
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { authorizedMaterialWorkTx, coordinatorResultFilePartsTx } from './assistantMaterials'
 import { assistantPublicationService as publications } from './AssistantPublicationService'
-import { coordinatedMessageSql } from './coordinatedMessageVisibility'
+import { coordinatedDeliverySql, coordinatedMessageSql } from './coordinatedMessageVisibility'
 import { presentCodexHistory } from './importedCodexText'
 import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
 import {
@@ -352,7 +352,11 @@ function historyVisibilitySql(visibility: HistoryVisibility | undefined) {
   if (visibility === 'desktop')
     return or(
       not(coordinatedMessageSql()),
-      and(eq(sessionMessagesTable.role, 'user'), isNull(sessionMessagesTable.deliveryInReplyTo))
+      and(
+        eq(sessionMessagesTable.role, 'user'),
+        coordinatedDeliverySql(sessionMessagesTable.delivery),
+        isNull(sessionMessagesTable.deliveryInReplyTo)
+      )
     )
   return undefined
 }
