@@ -25,7 +25,8 @@ import { coordinatorReminderHooks } from './coordinatorReminderHooks'
 import {
   COORDINATOR_TOOLS_EXTENSION,
   coordinatorToolRuntimeName,
-  createDurableCoordinatorTools
+  createDurableCoordinatorTools,
+  type CoordinatorWorkApproval
 } from './durableCoordinatorTools'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt, isGlobalCoordinatorSession } from './durablePrompt'
@@ -85,6 +86,7 @@ export async function prepareDurableDesktop(
     channelLinked: snapshot.linkedChannel !== null
   })
   const coordinatorTools = createCoordinatorTools()
+  const workApprovals = new Map<string, CoordinatorWorkApproval>()
   const coordinatorToolNames = new Set(coordinatorTools.map(({ name }) => coordinatorToolRuntimeName(name)))
   const mountedPolicies = listBuiltinToolPolicies({ mountedServers })
   const policies = (approval: string, enforce = false) =>
@@ -250,7 +252,7 @@ export async function prepareDurableDesktop(
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
     if (durableRoot && getCoordinatorRootThreadId) {
-      registry.install(createDurableCoordinatorTools(native, durableRoot, approval, coordinatorTools))
+      registry.install(createDurableCoordinatorTools(native, durableRoot, approval, coordinatorTools, workApprovals))
     }
     const desktopExtensionName = 'cherry.desktop'
     const childDesktopExtensionName = 'cherry.desktop-child'
@@ -331,6 +333,7 @@ export async function prepareDurableDesktop(
     }
     return {
       coordinatorRoot: Boolean(getCoordinatorRootThreadId),
+      workApprovals,
       snapshot,
       registry,
       agentConfig,
@@ -356,6 +359,7 @@ export async function prepareDurableDesktop(
         return { signature: current.signature, permissionChanged }
       },
       async close() {
+        workApprovals.clear()
         try {
           await mcp.close()
           await environment.cleanup(BACKGROUND_CONTEXT)

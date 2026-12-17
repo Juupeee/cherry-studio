@@ -21,6 +21,7 @@ import paintingsIcon from '@renderer/assets/images/apps/launchpad-paintings.svg'
 import scheduledTasksIcon from '@renderer/assets/images/apps/launchpad-scheduled-tasks.svg'
 import translateIcon from '@renderer/assets/images/apps/launchpad-translate.svg'
 import usageIcon from '@renderer/assets/images/apps/launchpad-usage.svg'
+import { SidebarIcon } from '@renderer/components/app/sidebarIcons'
 import { type SidebarActivationGateway, useSidebarActivationGateway } from '@renderer/components/app/sidebarShortcuts'
 import { CommandContextMenu, type MenuAction } from '@renderer/components/command'
 import SidebarShortcutIcon from '@renderer/components/icons/SidebarShortcutIcon'
@@ -57,9 +58,10 @@ const APP_ICON_FRAME_CLASS =
 const APP_ICON_CLASS = 'size-full object-contain'
 const SORTABLE_CONTENTS_STYLE = { display: 'contents' } as const
 
-const APP_ICON_SOURCES: Record<SidebarAppId, string> = {
+const APP_ICON_SOURCES: Record<SidebarAppId, string | undefined> = {
   assistants: assistantsIcon,
   agents: agentsIcon,
+  personal_assistant: undefined,
   scheduled_tasks: scheduledTasksIcon,
   paintings: paintingsIcon,
   marketplace: marketplaceIcon,
@@ -352,7 +354,11 @@ export default function LaunchpadPage() {
         <span className="relative flex size-14 items-center justify-center">
           <span className={APP_ICON_SURFACE_CLASS}>
             <span className={APP_ICON_FRAME_CLASS}>
-              <img src={item.iconSrc} alt="" className={APP_ICON_CLASS} draggable={false} />
+              {item.iconSrc ? (
+                <img src={item.iconSrc} alt="" className={APP_ICON_CLASS} draggable={false} />
+              ) : (
+                <SidebarIcon icon={item.id} size={26} aria-hidden />
+              )}
             </span>
           </span>
         </span>
