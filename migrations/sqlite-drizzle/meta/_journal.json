@@ -427,6 +427,13 @@
       "when": 1797461183844,
       "tag": "0060_absent_boom_boom",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1797504074050,
+      "tag": "0061_mcp_server_oauth",
+      "breakpoints": true
     }
   ],
   "version": "7"

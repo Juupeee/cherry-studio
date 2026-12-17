@@ -1985,3 +1985,79 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
     expect(service.getEffectivePackageLaunchConfig('escape-1')).toBeNull()
   })
 })
+
+describe('McpRuntimeService manual OAuth callback fallback & oauth serverKey', () => {
+  const oauthServer = {
+    id: 'oauth-manual-srv',
+    name: 'OAuth Manual',
+    type: 'streamableHttp',
+    baseUrl: 'https://mcp.example.com/mcp',
+    isActive: true
+  } as McpServer
+
+  beforeEach(() => {
+    BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
+    getByIdMock.mockReset().mockReturnValue(oauthServer)
+    connectionFactoryMocks.createExternal.mockReset()
+    mcpCatalogMock.refreshTools.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('includes server.oauth in getServerKey', () => {
+    const service = new McpRuntimeService()
+    const baseKey = service.getServerKey(oauthServer)
+    const customKey = service.getServerKey({
+      ...oauthServer,
+      oauth: { clientId: 'cid-1', callbackPort: 8080, scopes: 'read' }
+    })
+    expect(customKey).not.toBe(baseKey)
+  })
+
+  it('exposes authorizationUrl/browserOpenFailed while authorizing and routes submitOAuthCallback', async () => {
+    const service = new McpRuntimeService()
+    expect(() =>
+      service.submitOAuthCallback(oauthServer.id, 'http://127.0.0.1:12346/oauth/callback?code=c&state=s')
+    ).toThrow()
+
+    const submitSpy = vi.fn()
+    let finishConnect!: () => void
+    connectionFactoryMocks.createExternal.mockImplementation(
+      ({ onAuthorizationStarted }: { onAuthorizationStarted?: (info?: Record<string, unknown>) => void }) => {
+        onAuthorizationStarted?.()
+        onAuthorizationStarted?.({
+          authorizationUrl: 'https://auth.example.com/authorize?state=abc',
+          browserOpenFailed: true,
+          submitCallbackUrl: (raw: string) => {
+            submitSpy(raw)
+            finishConnect()
+          }
+        })
+        return new Promise((resolve) => {
+          finishConnect = () => resolve({ era: 'modern', close: async () => {} })
+        })
+      }
+    )
+
+    const authPromise = service.authorizeServer(oauthServer.id, 'window-1')
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${oauthServer.id}`)
+    await vi.waitFor(() =>
+      expect(status()).toMatchObject({
+        state: 'connecting',
+        authorizing: true,
+        authorizationUrl: 'https://auth.example.com/authorize?state=abc',
+        browserOpenFailed: true
+      })
+    )
+
+    service.submitOAuthCallback(oauthServer.id, 'http://127.0.0.1:12346/oauth/callback?code=c1&state=abc')
+    await authPromise
+
+    expect(submitSpy).toHaveBeenCalledWith('http://127.0.0.1:12346/oauth/callback?code=c1&state=abc')
+    expect(status()).toMatchObject({ state: 'connected' })
+    expect(status()).not.toHaveProperty('authorizationUrl')
+    expect(status()).not.toHaveProperty('browserOpenFailed')
+    expect(() =>
+      service.submitOAuthCallback(oauthServer.id, 'http://127.0.0.1:12346/oauth/callback?code=c2&state=abc')
+    ).toThrow()
+  })
+})

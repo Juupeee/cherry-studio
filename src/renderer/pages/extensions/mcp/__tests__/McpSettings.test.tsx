@@ -31,6 +31,9 @@ const mocks = vi.hoisted(() => ({
     state: 'disabled' | 'connecting' | 'connected' | 'error'
     lastCheckedAt?: number
     lastError?: string
+    authorizing?: boolean
+    authorizationUrl?: string
+    browserOpenFailed?: boolean
     authRequired?: boolean
   },
   toastError: vi.fn(),
@@ -138,6 +141,7 @@ vi.mock('@renderer/components/mcp/McpServerFields', async (importOriginal) => {
         />
       </label>
     ),
+    McpOAuthFields: () => null,
     McpTransportFields: () => null
   }
 })
@@ -695,5 +699,91 @@ describe('McpSettings', () => {
     await user.click(screen.getByRole('radio', { name: /settings\.mcp\.tabs\.resources/ }))
     expect(await screen.findByText('resource_v2')).toBeInTheDocument()
     expect(screen.queryByText('resource_v1')).not.toBeInTheDocument()
+  })
+
+  it('shows compact manual OAuth fallback by default when browser open succeeds and expands on click', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'oauth-server',
+      name: 'OAuth MCP',
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.example.com',
+      isActive: true
+    }
+    mocks.runtimeStatus = {
+      state: 'connecting',
+      authorizing: true,
+      authorizationUrl: 'https://auth.example.com/authorize?state=abc',
+      browserOpenFailed: false
+    }
+    mocks.request.mockResolvedValue(undefined)
+    const clipboardWriteText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    expect(await screen.findByText('settings.mcp.oauth.manualFallback.title')).toBeInTheDocument()
+    expect(screen.queryByText('https://auth.example.com/authorize?state=abc')).not.toBeInTheDocument()
+    expect(
+      screen.queryByPlaceholderText('settings.mcp.oauth.manualFallback.callbackUrlPlaceholder')
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'settings.mcp.oauth.manualFallback.copyAuthUrl' }))
+    expect(clipboardWriteText).toHaveBeenCalledWith('https://auth.example.com/authorize?state=abc')
+
+    const pasteToggle = screen.getByRole('button', { name: 'settings.mcp.oauth.manualFallback.pasteCallback' })
+    expect(pasteToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(pasteToggle)
+    expect(pasteToggle).toHaveAttribute('aria-expanded', 'true')
+
+    const callbackInput = screen.getByPlaceholderText('settings.mcp.oauth.manualFallback.callbackUrlPlaceholder')
+    await user.type(callbackInput, 'http://127.0.0.1:12346/oauth/callback?code=pasted-1&state=abc')
+    await user.click(screen.getByRole('button', { name: 'settings.mcp.oauth.manualFallback.submitCallback' }))
+
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.submit_oauth_callback', {
+        serverId: 'oauth-server',
+        callbackUrl: 'http://127.0.0.1:12346/oauth/callback?code=pasted-1&state=abc'
+      })
+    )
+  })
+
+  it('auto-expands manual OAuth fallback warning when browser launch fails', async () => {
+    currentSearch = {}
+    currentServer = {
+      id: 'oauth-server',
+      name: 'OAuth MCP',
+      type: 'streamableHttp',
+      baseUrl: 'https://mcp.example.com',
+      isActive: true
+    }
+    mocks.runtimeStatus = {
+      state: 'connecting',
+      authorizing: true,
+      authorizationUrl: 'https://auth.example.com/authorize?state=abc',
+      browserOpenFailed: true
+    }
+    mocks.request.mockResolvedValue(undefined)
+
+    const user = userEvent.setup()
+    render(<McpSettings />)
+
+    expect(await screen.findByText('settings.mcp.oauth.manualFallback.browserOpenFailedTitle')).toBeInTheDocument()
+    expect(screen.queryByText('https://auth.example.com/authorize?state=abc')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'settings.mcp.oauth.manualFallback.copyAuthUrl' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'settings.mcp.oauth.manualFallback.pasteCallback' })
+    ).not.toBeInTheDocument()
+
+    const callbackInput = screen.getByPlaceholderText('settings.mcp.oauth.manualFallback.callbackUrlPlaceholder')
+    await user.type(callbackInput, 'http://127.0.0.1:12346/oauth/callback?code=pasted-2&state=abc')
+    await user.click(screen.getByRole('button', { name: 'settings.mcp.oauth.manualFallback.submitCallback' }))
+
+    await waitFor(() =>
+      expect(mocks.request).toHaveBeenCalledWith('mcp.server.submit_oauth_callback', {
+        serverId: 'oauth-server',
+        callbackUrl: 'http://127.0.0.1:12346/oauth/callback?code=pasted-2&state=abc'
+      })
+    )
   })
 })

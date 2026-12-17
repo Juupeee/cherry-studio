@@ -22,7 +22,7 @@ const StoredOAuthClientInformationSchema: z.ZodType<StoredOAuthClientInformation
   OAuthClientInformationSchema.extend(issuerStamp)
 ])
 const StoredOAuthTokensSchema: z.ZodType<StoredOAuthTokens> = OAuthTokensSchema.extend(issuerStamp)
-const AuthorizationServerMetadataSchema = z.union([OAuthMetadataSchema, OpenIdProviderDiscoveryMetadataSchema])
+export const AuthorizationServerMetadataSchema = z.union([OAuthMetadataSchema, OpenIdProviderDiscoveryMetadataSchema])
 const OAuthDiscoveryStateSchema: z.ZodType<OAuthDiscoveryState> = z.object({
   authorizationServerUrl: z.string(),
   authorizationServerMetadata: AuthorizationServerMetadataSchema.optional(),
@@ -87,6 +87,11 @@ export interface OAuthProviderOptions {
   clientUri?: string
   /** Override CIMD HTTPS URL; pass `null` to disable CIMD. */
   clientMetadataUrl?: string | null
+  clientId?: string
+  clientSecret?: string
+  scopes?: string
+  authServerMetadataUrl?: string
+  fetchFn?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 }
 
 export interface OAuthProviderConfig {
@@ -97,4 +102,8 @@ export interface OAuthProviderConfig {
   clientName: string
   clientUri: string
   clientMetadataUrl?: string
+  clientId?: string
+  clientSecret?: string
+  scopes?: string
+  authServerMetadataUrl?: string
 }
