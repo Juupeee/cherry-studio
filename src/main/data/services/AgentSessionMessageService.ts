@@ -164,6 +164,7 @@ import {
   writeAgentSessionMessagePartsTx
 } from './agentSessionMessageTree'
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
+import { authorizedMaterialWorkTx, coordinatorResultFilePartsTx } from './assistantMaterials'
 import { presentCodexHistory } from './importedCodexText'
 import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
 import {
@@ -453,18 +454,23 @@ function replaceAgentSessionMessageFileRefsTx(
   if (!retainCurrentRefs)
     tx.delete(agentSessionMessageFileRefTable).where(eq(agentSessionMessageFileRefTable.sourceId, messageId)).run()
 
-  const snapshot = tx
-    .select({ snapshot: sessionMessagesTable.messageSnapshot })
+  const stored = tx
+    .select({
+      snapshot: sessionMessagesTable.messageSnapshot,
+      artifacts: sessionMessagesTable.data
+    })
     .from(sessionMessagesTable)
     .where(eq(sessionMessagesTable.id, messageId))
-    .get()?.snapshot
+    .get()
+  const snapshot = stored?.snapshot
   const ids = [
-    ...new Set(
-      (data.parts ?? [])
+    ...new Set([
+      ...(data.parts ?? [])
         .filter((part) => part.type === 'file')
         .flatMap((part) => [readCherryMeta(part)?.fileEntryId, readCherryMeta(part)?.workingFileEntryId])
-        .filter((id): id is string => Boolean(id))
-    )
+        .filter((id): id is string => Boolean(id)),
+      ...(stored?.artifacts.coordinatorArtifacts ?? []).map(({ fileEntryId }) => fileEntryId)
+    ])
   ]
   const attachmentIds = new Set(ids)
   if (snapshot?.avatarFileId && !ids.includes(snapshot.avatarFileId)) ids.push(snapshot.avatarFileId)
@@ -523,7 +529,14 @@ function completionEnvelope(
     senderSnapshot: request.receiverSnapshot,
     receiverSnapshot: request.senderSnapshot,
     replyPolicy: 'none',
-    ...terminal
+    ...terminal,
+    ...(request.coordinated &&
+      terminal.error && {
+        error:
+          terminal.error.code === 'CANCELLED'
+            ? { code: 'CANCELLED', message: 'Coordinated work was cancelled.' }
+            : { code: 'TARGET_EXECUTION_FAILED', message: 'Coordinated work could not be completed.' }
+      })
   }
 }
 
@@ -551,6 +564,31 @@ function terminalResultData(
   return { parts: [{ type: 'text', text }] }
 }
 
+function coordinatedTerminalResultData(
+  tx: DbOrTx,
+  request: SessionMessage,
+  assistant: SessionMessage,
+  outcome: AgentSessionDeliveryOutcome
+): AgentSessionMessageEntity['data'] {
+  if (
+    outcome !== 'success' ||
+    assistant.status !== 'success' ||
+    request.replyId !== assistant.id ||
+    !authorizedMaterialWorkTx(tx, request.id)
+  )
+    return terminalResultData(null, outcome)
+
+  const body = assistant.data.parts ?? []
+  const finalStep = body.findLastIndex((part) => isToolUIPart(part) || part.type === 'step-start')
+  const text = body
+    .slice(finalStep + 1)
+    .flatMap((part): CherryMessagePart[] =>
+      part.type === 'text' && part.text.trim() ? [{ type: 'text', text: part.text }] : []
+    )
+  const parts = [...text, ...coordinatorResultFilePartsTx(tx, request.id)]
+  return parts.length ? { parts } : terminalResultData(null, outcome)
+}
+
 function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEntity['data'] {
   const result = { ...data } as Record<string, unknown>
   delete result.runtimeAnchor
@@ -562,6 +600,7 @@ function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEn
   delete result.locallyHandled
   delete result.stagedFollowup
   delete result.coordinatorInput
+  delete result.coordinatorArtifacts
   return result
 }
 
@@ -1981,6 +2020,7 @@ export class AgentSessionMessageService {
         incomingBody
       )
       const { data } = splitAgentSessionMessageData(row.data)
+      delete data.coordinatorArtifacts
       tx.insert(sessionMessagesTable)
         .values({ ...row, data, sessionId, parentId: row.parentId ?? root })
         .run()
@@ -2018,6 +2058,7 @@ export class AgentSessionMessageService {
       const { data } = splitAgentSessionMessageData(row.data)
       delete data.localSessionCost
       delete data.localTurnUsage
+      delete data.coordinatorArtifacts
       tx.insert(sessionMessagesTable)
         .values({
           id: row.id,
@@ -2957,6 +2998,7 @@ export class AgentSessionMessageService {
       if (existing.data.localTurnUsage) mergedData.localTurnUsage = existing.data.localTurnUsage
       delete mergedData.localSessionCost
       if (existing.data.localSessionCost) mergedData.localSessionCost = existing.data.localSessionCost
+      if (existing.data.coordinatorArtifacts) mergedData.coordinatorArtifacts = existing.data.coordinatorArtifacts
       if (existing.data.deliveryReplyAnchor) mergedData.deliveryReplyAnchor = existing.data.deliveryReplyAnchor
       this.invalidateForkPrefixTx(tx, sessionId, messageId)
       const incomingBody = MessagePartBody.fromFreshParts(mergedData.parts ?? [])
@@ -3124,6 +3166,7 @@ export class AgentSessionMessageService {
           incomingBody
         )
         const stored = splitAgentSessionMessageData(message.data)
+        delete stored.data.coordinatorArtifacts
         tx.update(sessionMessagesTable)
           .set({ status: 'error', data: stored.data, updatedAt })
           .where(and(eq(sessionMessagesTable.id, message.id), eq(sessionMessagesTable.role, 'assistant')))
@@ -3487,6 +3530,7 @@ export class AgentSessionMessageService {
       if (existingRow.data.locallyHandled) data.locallyHandled = true
       if (existingRow.data.stagedFollowup) data.stagedFollowup = true
       if (existingRow.data.coordinatorInput) data.coordinatorInput = existingRow.data.coordinatorInput
+      if (existingRow.data.coordinatorArtifacts) data.coordinatorArtifacts = existingRow.data.coordinatorArtifacts
       const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
         sessionId,
         messageId,
@@ -3721,6 +3765,7 @@ export class AgentSessionMessageService {
     let parentId = ensureAgentSessionRootTx(tx, sessionId)
     for (const { provenance, ...row } of rows) {
       const { data, parts } = splitAgentSessionMessageData(row.data)
+      delete data.coordinatorArtifacts
       tx.insert(sessionMessagesTable)
         .values({ ...row, data, sessionId, parentId })
         .run()
@@ -4572,10 +4617,9 @@ export class AgentSessionMessageService {
             id: uuidv7(),
             role: 'user',
             status: 'success',
-            data:
-              request.delivery.coordinated && outcome !== 'success'
-                ? terminalResultData(null, outcome)
-                : terminalResultData(assistant, outcome, error ?? undefined),
+            data: request.delivery.coordinated
+              ? coordinatedTerminalResultData(tx, request, assistant, outcome)
+              : terminalResultData(assistant, outcome, error ?? undefined),
             delivery: resultEnvelope,
             deliveryStatus: 'accepted',
             deliveryInReplyTo: request.id,
