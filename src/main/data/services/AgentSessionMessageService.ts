@@ -3981,6 +3981,32 @@ export class AgentSessionMessageService {
     return { session, message: persisted.message }
   }
 
+  /** Main has already checked the exact coordinator and recipient in this transaction. */
+  acceptCoordinatorDeliveryTx(
+    tx: DbOrTx,
+    input: {
+      senderAgentId: string
+      senderSessionId: string
+      senderMessageId: string
+      receiverSessionId: string
+      receiverPurpose: 'worker' | 'ordinary'
+      parentId?: string
+    } & DeliveryPayload
+  ) {
+    return this.acceptSessionDeliveryTx(
+      tx,
+      {
+        senderAgentId: input.senderAgentId,
+        senderSessionId: input.senderSessionId,
+        senderMessageId: input.senderMessageId,
+        receiverSessionId: input.receiverSessionId,
+        replyPolicy: 'completion',
+        parts: this.normalizeDeliveryParts(input)
+      },
+      { purpose: input.receiverPurpose, parentId: input.parentId }
+    )
+  }
+
   private acceptSessionDeliveryTx(
     tx: DbOrTx,
     input: {
@@ -3996,14 +4022,19 @@ export class AgentSessionMessageService {
       readonlyEventTurn?: boolean
       permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
       scheduledRun?: AgentSessionScheduledRun
-    }
+    },
+    coordinator?: { purpose: 'worker' | 'ordinary'; parentId?: string }
   ): AgentSessionMessageEntity {
     const [sender] = tx
       .select({ agentId: sessionTable.agentId, agentName: agentTable.name, sessionName: sessionTable.name })
       .from(sessionTable)
       .leftJoin(agentTable, and(eq(sessionTable.agentId, agentTable.id), isNull(agentTable.deletedAt)))
       .where(
-        and(eq(sessionTable.id, input.senderSessionId), ordinarySessionPurposeFilter, isNull(sessionTable.deletedAt))
+        and(
+          eq(sessionTable.id, input.senderSessionId),
+          coordinator ? eq(sessionTable.purpose, 'coordinator') : ordinarySessionPurposeFilter,
+          isNull(sessionTable.deletedAt)
+        )
       )
       .limit(1)
       .all()
@@ -4018,7 +4049,11 @@ export class AgentSessionMessageService {
       .select({ agentId: sessionTable.agentId, sessionName: sessionTable.name })
       .from(sessionTable)
       .where(
-        and(eq(sessionTable.id, input.receiverSessionId), ordinarySessionPurposeFilter, isNull(sessionTable.deletedAt))
+        and(
+          eq(sessionTable.id, input.receiverSessionId),
+          coordinator ? eq(sessionTable.purpose, coordinator.purpose) : ordinarySessionPurposeFilter,
+          isNull(sessionTable.deletedAt)
+        )
       )
       .limit(1)
       .all()
@@ -4055,6 +4090,7 @@ export class AgentSessionMessageService {
     }
     const delivery: AgentSessionDeliveryEnvelope = {
       version: 1,
+      ...(coordinator && { coordinated: true as const }),
       ...(input.delegation ? { delegation: true } : {}),
       ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {}),
       sender: senderIdentity,
@@ -4091,6 +4127,7 @@ export class AgentSessionMessageService {
     const saved = this.saveMessageTx(tx, {
       sessionId: input.receiverSessionId,
       deliveryReplyAnchor: replyAnchor,
+      parentId: coordinator?.parentId,
       message: {
         id,
         role: 'user',
@@ -4480,6 +4517,7 @@ export class AgentSessionMessageService {
         }
         const resultEnvelope: AgentSessionDeliveryEnvelope = {
           version: 1,
+          ...(request.delivery.coordinated && { coordinated: true as const }),
           sender: request.delivery.receiver,
           receiver: request.delivery.sender,
           senderSnapshot: request.delivery.receiverSnapshot,
@@ -4544,6 +4582,13 @@ export class AgentSessionMessageService {
     const failed = application.get('DbService').withWriteTx((tx) => {
       const request = this.findExistingMessageRow(tx, message.sessionId, message.id)
       if (!request?.delivery || !request.deliveryStatus) return { requestId: null, result: null, scheduledRun: null }
+      if (
+        request.delivery.coordinated &&
+        (request.deliveryStatus !== message.delivery?.status ||
+          request.deliveryTurnRef !== message.delivery.turnRef ||
+          (request.deliveryStatus !== 'accepted' && request.deliveryStatus !== 'delivering'))
+      )
+        return { requestId: null, result: null, scheduledRun: null }
       const now = new Date().toISOString()
       let result: AgentSessionMessageEntity | null = null
       if (request.delivery.replyPolicy === 'completion') {
@@ -4577,6 +4622,7 @@ export class AgentSessionMessageService {
                   data: terminalResultData(null, 'failed', error),
                   delivery: {
                     version: 1,
+                    ...(request.delivery.coordinated && { coordinated: true as const }),
                     sender: request.delivery.receiver,
                     receiver: request.delivery.sender,
                     senderSnapshot: request.delivery.receiverSnapshot,

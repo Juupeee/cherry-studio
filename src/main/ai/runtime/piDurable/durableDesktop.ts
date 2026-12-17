@@ -1,4 +1,4 @@
-import type { AgentChange } from '@earendil-works/pi-durable'
+import type { AgentChange, Storage } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
@@ -6,6 +6,7 @@ import { mcpServerService } from '@data/services/McpServerService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
+import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
@@ -21,6 +22,11 @@ import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { TerminalTools, terminalToolSchemas } from '../terminal/TerminalTools'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { coordinatorReminderHooks } from './coordinatorReminderHooks'
+import {
+  COORDINATOR_TOOLS_EXTENSION,
+  coordinatorToolRuntimeName,
+  createDurableCoordinatorTools
+} from './durableCoordinatorTools'
 import { createDurableMcp } from './durableMcp'
 import { buildDurablePrompt, isGlobalCoordinatorSession } from './durablePrompt'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
@@ -34,7 +40,12 @@ import { taskRunResultHooks } from './taskRunResultHooks'
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
   emit: (event: AgentRuntimeEvent) => void,
-  root?: { contextId: string; namespace: string; getNativeRootThreadId?: () => string | undefined }
+  root?: {
+    contextId: string
+    namespace: string
+    getNativeRootThreadId?: () => string | undefined
+    readSubmission?: Storage['submission']
+  }
 ) {
   const namespace = root?.namespace
   if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
@@ -72,12 +83,15 @@ export async function prepareDurableDesktop(
     computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
     channelLinked: snapshot.linkedChannel !== null
   })
+  const coordinatorTools = createCoordinatorTools()
+  const coordinatorToolNames = new Set(coordinatorTools.map(({ name }) => coordinatorToolRuntimeName(name)))
   const mountedPolicies = listBuiltinToolPolicies({ mountedServers })
   const policies = (approval: string, enforce = false) =>
     new Set(
       mountedPolicies
         .filter((policy) => policy.approval === approval && (!enforce || policy.bypassApproval === 'enforce'))
         .map((policy) => buildPiMcpToolName(policy.serverName, policy.toolName))
+        .filter((name) => getCoordinatorRootThreadId || !coordinatorToolNames.has(name))
     )
   const [
     native,
@@ -130,6 +144,7 @@ export async function prepareDurableDesktop(
       root?.contextId
     ),
     {
+      reservedToolNames: coordinatorToolNames,
       interactionContext: {
         sessionId: session.id,
         agentId: agent.id,
@@ -169,6 +184,24 @@ export async function prepareDurableDesktop(
         ? 'prompt'
         : 'auto'
     }
+    const approval = {
+      sessionId: input.sessionId,
+      workspacePath: cwd,
+      agentDataPath,
+      emit,
+      getInteractionState: () =>
+        application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
+      getPermissionMode: () => permissionMode,
+      builtinRole: agent.configuration?.builtin_role,
+      sandboxed: sandbox !== undefined,
+      isDisabled,
+      getExternalMcpApproval,
+      additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
+      autoApprovedTools: policies('auto'),
+      approvalRequiredTools: policies('required'),
+      nonBypassableApprovalTools: policies('required', true),
+      delegationTools: policies('delegation')
+    }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
     const loginPath = getPathFromEnvironment(env)
@@ -201,6 +234,22 @@ export async function prepareDurableDesktop(
     registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
+    if (root?.readSubmission && getCoordinatorRootThreadId) {
+      registry.install(
+        createDurableCoordinatorTools(
+          native,
+          {
+            agentId: agent.id,
+            sessionId: session.id,
+            contextId: root.contextId,
+            getNativeRootThreadId: getCoordinatorRootThreadId,
+            readSubmission: root.readSubmission
+          },
+          approval,
+          coordinatorTools
+        )
+      )
+    }
     const desktopExtensionName = 'cherry.desktop'
     const childDesktopExtensionName = 'cherry.desktop-child'
     registry.install(
@@ -231,6 +280,7 @@ export async function prepareDurableDesktop(
     const installed = registry.snapshot().installed()
     const rootDesktopName = namespace ? `${namespace}/${desktopExtensionName}` : desktopExtensionName
     const childDesktopName = namespace ? `${namespace}/${childDesktopExtensionName}` : childDesktopExtensionName
+    const coordinatorToolsName = namespace ? `${namespace}/${COORDINATOR_TOOLS_EXTENSION}` : COORDINATOR_TOOLS_EXTENSION
     const taskResultName = namespace ? `${namespace}/${taskResultExtensionName}` : taskResultExtensionName
     const disabledTools = installed
       .flatMap((extension) => extension.tools ?? [])
@@ -252,7 +302,9 @@ export async function prepareDurableDesktop(
     const inheritAgentConfig: AgentChange = {
       ...agentConfig,
       instructions: prompt.inheritedInstructions,
-      extensions: rootExtensions.filter((extension) => extension.name !== taskResultName)
+      extensions: rootExtensions.filter(
+        (extension) => extension.name !== taskResultName && extension.name !== coordinatorToolsName
+      )
     }
     const isGenUiTool = (name: string) => {
       const tool = mcp.metadata.get(name)
@@ -262,7 +314,10 @@ export async function prepareDurableDesktop(
     // the parent's config keeps the tool, and piApprovalFacts denies its call instead.
     const childAgentConfig: AgentChange = {
       extensions: installed.filter(
-        (extension) => extension.name !== rootDesktopName && extension.name !== taskResultName
+        (extension) =>
+          extension.name !== rootDesktopName &&
+          extension.name !== taskResultName &&
+          extension.name !== coordinatorToolsName
       ),
       tools: {
         remove: installed
@@ -281,24 +336,7 @@ export async function prepareDurableDesktop(
       childAgentConfig,
       mcp,
       environment,
-      approval: {
-        sessionId: input.sessionId,
-        workspacePath: cwd,
-        agentDataPath,
-        emit,
-        getInteractionState: () =>
-          application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
-        getPermissionMode: () => permissionMode,
-        builtinRole: agent.configuration?.builtin_role,
-        sandboxed: sandbox !== undefined,
-        isDisabled,
-        getExternalMcpApproval,
-        additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
-        autoApprovedTools: policies('auto'),
-        approvalRequiredTools: policies('required'),
-        nonBypassableApprovalTools: policies('required', true),
-        delegationTools: policies('delegation')
-      },
+      approval,
       async reconcile(next: AgentRuntimeConnectInput, active: boolean) {
         if (!isUniqueModelId(next.modelId)) throw new Error('Provider model required')
         const current = await capturePiConnectionSnapshot(

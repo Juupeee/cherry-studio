@@ -427,6 +427,13 @@
       "when": 1797480369178,
       "tag": "0060_personal_assistant_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "6",
+      "when": 1797493112034,
+      "tag": "0061_romantic_forgotten_one",
+      "breakpoints": true
     }
   ],
   "version": "7"
